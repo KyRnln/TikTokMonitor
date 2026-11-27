@@ -412,15 +412,6 @@ public sealed class TaskbarBarService : IDisposable
                 }
 
                 series = _metrics.HourlyList;
-
-                double target = Math.Max(0.5, cfg.TargetRoi);
-                if (cfg.TaskbarBarColorMode == 0 && _metrics.Spend > 10m)
-                {
-                    if (_metrics.Roi < (decimal)(target * 0.5))
-                        barColor = 0xFFE81123u; // Red
-                    else if (_metrics.Roi < (decimal)(target * 0.85))
-                        barColor = 0xFFFFB900u; // Amber
-                }
             }
 
             DrawTopRow(g, contentX, topY, contentW, topH, S(2), S(4), S(24),

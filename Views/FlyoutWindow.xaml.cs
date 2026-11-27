@@ -620,7 +620,7 @@ public sealed partial class FlyoutWindow : Window
         {
             var sortField = AppSettings.Current.CampaignSortField;
             bool sortDesc = AppSettings.Current.CampaignSortDescending;
-            string sortFieldLabel = sortField switch { 0 => "订单量", 1 => "ROI", _ => "消耗" };
+            string sortFieldLabel = sortField switch { 0 => "订单量", 1 => "ROI", 3 => "CPO", _ => "消耗" };
             string sortDirLabel = sortDesc ? "倒序" : "正序";
 
             CardsPanel.Children.Add(new TextBlock
@@ -639,20 +639,22 @@ public sealed partial class FlyoutWindow : Window
                 (0, false) => m.CampaignList.OrderBy(c => c.Orders).ThenBy(c => c.Spend),
                 (1, true) => m.CampaignList.OrderByDescending(c => c.Roi).ThenByDescending(c => c.Spend),
                 (1, false) => m.CampaignList.OrderBy(c => c.Roi).ThenBy(c => c.Spend),
+                (3, true) => m.CampaignList.OrderByDescending(c => c.CostPerOrder).ThenByDescending(c => c.Spend),
+                (3, false) => m.CampaignList.OrderBy(c => c.Orders > 0 ? 0 : 1).ThenBy(c => c.CostPerOrder).ThenBy(c => c.Spend),
                 (_, true) => m.CampaignList.OrderByDescending(c => c.Spend).ThenByDescending(c => c.Revenue),
                 _ => m.CampaignList.OrderBy(c => c.Spend).ThenBy(c => c.Revenue)
             };
 
             foreach (var c in sorted.Take(12))
             {
-                CardsPanel.Children.Add(CreateCampaignCard(c, isAllStores, fontDisplay, fontText));
+                CardsPanel.Children.Add(CreateCampaignCard(c, sortField, isAllStores, fontDisplay, fontText));
             }
         }
 
         string refreshLabel = AppSettings.Current.AutoRefreshEnabled
             ? $"每 {AppSettings.Current.RefreshIntervalSeconds} 秒刷新"
             : "自动刷新已暂停";
-        FooterStatusText.Text = $"{m.UpdatedAt:HH:mm:ss} · {refreshLabel}";
+        FooterStatusText.Text = $"上次更新时间 {m.UpdatedAt:HH:mm:ss} · {refreshLabel}";
     }
 
     private Border CreateStoreSelectorCard(TodayMetrics m, FontFamily fontText)
@@ -664,27 +666,16 @@ public sealed partial class FlyoutWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var labelPanel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0)
-        };
-        labelPanel.Children.Add(new FontIcon
-        {
-            Glyph = "\uE7BF",
-            FontSize = 13,
-            Foreground = GetBrush("AccentTextFillColorPrimaryBrush", Windows.UI.Color.FromArgb(255, 0, 120, 215))
-        });
-        labelPanel.Children.Add(new TextBlock
+        var labelText = new TextBlock
         {
             Text = "当前店铺",
             FontSize = 11,
             FontFamily = fontText,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 10, 0),
             Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128))
-        });
-        grid.Children.Add(labelPanel);
+        };
+        grid.Children.Add(labelText);
 
         var options = new List<(string Id, string Display)>();
         var gmvMaxCount = m.StoreList.Count(s => s.IsGmvMaxAvailable);
@@ -826,18 +817,8 @@ public sealed partial class FlyoutWindow : Window
         var root = new StackPanel { Spacing = 10 };
 
         var headerGrid = new Grid();
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        headerGrid.Children.Add(new FontIcon
-        {
-            Glyph = "\uE9D2",
-            FontSize = 18,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-            Foreground = GetBrush("AccentTextFillColorPrimaryBrush", Windows.UI.Color.FromArgb(255, 0, 120, 215))
-        });
 
         string title = !string.IsNullOrWhiteSpace(AppSettings.Current.CustomDisplayName)
             ? AppSettings.Current.CustomDisplayName
@@ -863,7 +844,7 @@ public sealed partial class FlyoutWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = GetBrush("TextFillColorTertiaryBrush", Windows.UI.Color.FromArgb(120, 128, 128, 128))
         });
-        Grid.SetColumn(titlePanel, 1);
+        Grid.SetColumn(titlePanel, 0);
         headerGrid.Children.Add(titlePanel);
 
         var roiPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -874,12 +855,11 @@ public sealed partial class FlyoutWindow : Window
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             FontFamily = fontDisplay
         });
-        Grid.SetColumn(roiPanel, 2);
+        Grid.SetColumn(roiPanel, 1);
         headerGrid.Children.Add(roiPanel);
         root.Children.Add(headerGrid);
 
-        double targetRoi = Math.Max(0.5, AppSettings.Current.TargetRoi);
-        root.Children.Add(BuildOverviewLineChart(m.HourlyList, targetRoi, m.Currency, fontText));
+        root.Children.Add(BuildOverviewLineChart(m.HourlyList, m.Currency, fontText));
 
         var kpiGrid = new Grid { RowSpacing = 10, ColumnSpacing = 14 };
         kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -903,7 +883,6 @@ public sealed partial class FlyoutWindow : Window
         root.Children.Add(kpiGrid);
 
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        badges.Children.Add(CreateBadge($"目标 ROI {targetRoi:0.0}"));
         badges.Children.Add(CreateBadge(m.Timezone));
         if (!string.IsNullOrEmpty(m.StoreId) && m.StoreId != AppSettings.AllStoresId)
             badges.Children.Add(CreateBadge($"Shop {m.StoreId[^Math.Min(6, m.StoreId.Length)..]}"));
@@ -938,7 +917,7 @@ public sealed partial class FlyoutWindow : Window
         grid.Children.Add(panel);
     }
 
-    private Border CreateCampaignCard(CampaignMetric c, bool showStoreTag, FontFamily fontDisplay, FontFamily fontText)
+    private Border CreateCampaignCard(CampaignMetric c, int sortField, bool showStoreTag, FontFamily fontDisplay, FontFamily fontText)
     {
         var card = CreateHoverCard();
         var root = new StackPanel { Spacing = 7 };
@@ -969,29 +948,38 @@ public sealed partial class FlyoutWindow : Window
         });
         headerGrid.Children.Add(namePanel);
 
-        var roiText = new TextBlock
+        // Display the currently selected sort metric next to campaign name
+        string primaryMetricText = sortField switch
         {
-            Text = $"ROI {c.Roi:0.00}",
+            0 => $"{c.Orders:N0} 单",
+            1 => $"ROI {c.Roi:0.00}",
+            3 => c.Orders > 0 ? $"CPO ${c.CostPerOrder:N2}" : "CPO --",
+            _ => $"消耗 ${c.Spend:N2}"
+        };
+
+        var primaryText = new TextBlock
+        {
+            Text = primaryMetricText,
             FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             FontFamily = fontDisplay,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0)
         };
-        Grid.SetColumn(roiText, 1);
-        headerGrid.Children.Add(roiText);
+        Grid.SetColumn(primaryText, 1);
+        headerGrid.Children.Add(primaryText);
         root.Children.Add(headerGrid);
 
-        double bidTarget = c.RoasBid > 0 ? (double)c.RoasBid : Math.Max(0.5, AppSettings.Current.TargetRoi);
-        root.Children.Add(BuildMiniTimeChart(c.HourlyList, bidTarget, fontText));
+        root.Children.Add(BuildMiniTimeChart(c.HourlyList, sortField, fontText));
 
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         if (showStoreTag && !string.IsNullOrEmpty(c.StoreName))
             badges.Children.Add(CreateBadge(c.StoreName));
-        badges.Children.Add(CreateBadge($"消耗 ${c.Spend:N2}"));
+        if (sortField != 2) badges.Children.Add(CreateBadge($"消耗 ${c.Spend:N2}"));
         badges.Children.Add(CreateBadge($"GMV ${c.Revenue:N2}"));
-        badges.Children.Add(CreateBadge($"{c.Orders} 单"));
-        if (c.Orders > 0) badges.Children.Add(CreateBadge($"CPO ${c.CostPerOrder:N2}"));
+        if (sortField != 1) badges.Children.Add(CreateBadge($"ROI {c.Roi:0.00}"));
+        if (sortField != 0) badges.Children.Add(CreateBadge($"{c.Orders} 单"));
+        if (sortField != 3 && c.Orders > 0) badges.Children.Add(CreateBadge($"CPO ${c.CostPerOrder:N2}"));
         root.Children.Add(badges);
 
         card.Child = root;
@@ -999,7 +987,7 @@ public sealed partial class FlyoutWindow : Window
     }
 
     private UIElement BuildOverviewLineChart(
-        IReadOnlyList<HourlyMetric> series, double targetRoi, string currency, FontFamily fontText)
+        IReadOnlyList<HourlyMetric> series, string currency, FontFamily fontText)
     {
         bool isDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
         var container = new StackPanel { Spacing = 6 };
@@ -1061,8 +1049,6 @@ public sealed partial class FlyoutWindow : Window
         };
 
         double maxVal = series.Count > 0 ? series.Max(GetVal) : 0;
-        if (_selectedChartMetric == ChartMetric.Roi)
-            maxVal = Math.Max(maxVal, targetRoi * 1.05);
         if (maxVal <= 0) maxVal = 1.0;
 
         var peakText = new TextBlock
@@ -1101,18 +1087,6 @@ public sealed partial class FlyoutWindow : Window
         var accentColor = isDark
             ? Windows.UI.Color.FromArgb(255, 96, 205, 255)
             : Windows.UI.Color.FromArgb(255, 0, 120, 215);
-
-        if (_selectedChartMetric == ChartMetric.Roi && targetRoi > 0 && targetRoi <= maxVal)
-        {
-            double ty = padTop + plotH * (1.0 - targetRoi / maxVal);
-            canvas.Children.Add(new Line
-            {
-                X1 = 0, Y1 = ty, X2 = chartW, Y2 = ty,
-                Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(140, 245, 158, 11)),
-                StrokeThickness = 1,
-                StrokeDashArray = new DoubleCollection { 4, 3 }
-            });
-        }
 
         if (series.Count > 0)
         {
@@ -1250,7 +1224,7 @@ public sealed partial class FlyoutWindow : Window
         return container;
     }
 
-    private UIElement BuildMiniTimeChart(IReadOnlyList<HourlyMetric> series, double bidTarget, FontFamily fontText)
+    private UIElement BuildMiniTimeChart(IReadOnlyList<HourlyMetric> series, int sortField, FontFamily fontText)
     {
         bool isDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
         var container = new StackPanel { Spacing = 2 };
@@ -1270,11 +1244,18 @@ public sealed partial class FlyoutWindow : Window
 
         if (series.Count > 0)
         {
-            double maxV = series.Max(s => (double)s.Roi);
+            double GetMetricVal(HourlyMetric hm) => sortField switch
+            {
+                0 => hm.Orders,
+                1 => (double)hm.Roi,
+                3 => (double)hm.CostPerOrder,
+                _ => (double)hm.Spend
+            };
+
+            double maxV = series.Max(GetMetricVal);
             bool useRevenue = maxV <= 0;
             if (useRevenue) maxV = series.Max(s => (double)s.Revenue);
             if (maxV <= 0) maxV = 1.0;
-            if (!useRevenue) maxV = Math.Max(maxV, bidTarget * 0.8);
 
             var pts = new PointCollection();
             var areaPts = new PointCollection();
@@ -1284,7 +1265,7 @@ public sealed partial class FlyoutWindow : Window
 
             for (int i = 0; i < n; i++)
             {
-                double val = useRevenue ? (double)series[i].Revenue : (double)series[i].Roi;
+                double val = useRevenue ? (double)series[i].Revenue : GetMetricVal(series[i]);
                 double px = n == 1 ? w / 2.0 : 2.0 + (double)i / (n - 1) * (w - 4.0);
                 double py = padY + plotH * (1.0 - Math.Clamp(val / maxV, 0.0, 1.0));
                 pts.Add(new Windows.Foundation.Point(px, py));

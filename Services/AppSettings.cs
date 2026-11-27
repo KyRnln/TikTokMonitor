@@ -99,11 +99,11 @@ public sealed class AppSettings
         set { SetInt("TaskbarBarDisplayMode", Math.Clamp(value, 0, 2)); AppearanceChanged?.Invoke(); }
     }
 
-    /// <summary>0 = Orders, 1 = ROI, 2 = Spend</summary>
+    /// <summary>0 = Orders, 1 = ROI, 2 = Spend, 3 = CPO</summary>
     public int CampaignSortField
     {
-        get => Math.Clamp(GetInt("CampaignSortField", 2), 0, 2);
-        set { SetInt("CampaignSortField", Math.Clamp(value, 0, 2)); CardSortChanged?.Invoke(); }
+        get => Math.Clamp(GetInt("CampaignSortField", 2), 0, 3);
+        set { SetInt("CampaignSortField", Math.Clamp(value, 0, 3)); CardSortChanged?.Invoke(); }
     }
 
     /// <summary>true = Descending, false = Ascending</summary>
@@ -129,22 +129,6 @@ public sealed class AppSettings
     {
         get => GetString("CustomDisplayName", "");
         set { SetString("CustomDisplayName", value.Trim()); AppearanceChanged?.Invoke(); DataSettingsChanged?.Invoke(); }
-    }
-
-    public double TargetRoi
-    {
-        get
-        {
-            var raw = GetString("TargetRoi", "5.0");
-            return double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : 5.0;
-        }
-        set
-        {
-            var clamped = Math.Clamp(value, 0.5, 50.0);
-            SetString("TargetRoi", clamped.ToString("0.00", CultureInfo.InvariantCulture));
-            AppearanceChanged?.Invoke();
-            DataSettingsChanged?.Invoke();
-        }
     }
 
     public int RefreshIntervalSeconds

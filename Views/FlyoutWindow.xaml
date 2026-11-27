@@ -22,8 +22,8 @@
 
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="2,0,0,0">
                         <TextBlock Text="TikTok 投放概览" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Border x:Name="StatusBadge" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
-                            <TextBlock x:Name="StatusBadgeText" Text="MCP" FontSize="10" FontWeight="SemiBold" />
+                        <Border x:Name="StatusBadge" CornerRadius="4" Padding="6,3,6,3" Margin="0,2,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="StatusBadgeText" Text="MCP" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" TextLineBounds="Tight" />
                         </Border>
                     </StackPanel>
 

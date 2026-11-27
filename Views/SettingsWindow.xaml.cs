@@ -86,7 +86,7 @@ public sealed partial class SettingsWindow : Window
 
         var cfg = AppSettings.Current;
 
-        var toggleBar = new ToggleSwitch { IsOn = cfg.ShowTaskbarBar, OnContent = "开启", OffContent = "关闭" };
+        var toggleBar = CreateCompactToggle(cfg.ShowTaskbarBar);
         toggleBar.Toggled += (_, _) => cfg.ShowTaskbarBar = toggleBar.IsOn;
         ContentArea.Children.Add(CreateSettingCard("显示任务栏常驻数据条", "在 Windows 11 任务栏上常驻显示今日 TikTok 投放数据与分时折线图", toggleBar));
 
@@ -128,31 +128,46 @@ public sealed partial class SettingsWindow : Window
         alignCombo.SelectionChanged += (_, _) => cfg.TaskbarBarIconAlign = alignCombo.SelectedIndex;
         ContentArea.Children.Add(CreateSettingCard("图标对齐位置", "选择任务栏指标图标显示在文字左侧或右侧", alignCombo));
 
-        // 图标显示开关 + 图标大小滑块并排
+        // 图标大小滑块 + 最右侧图标显示开关
         var iconSizeSlider = new Slider { Minimum = 12, Maximum = 28, StepFrequency = 1, Value = cfg.TaskbarBarIconSize, Width = 160, IsEnabled = cfg.ShowTaskbarBarIcon };
-        var iconSizeText = new TextBlock { Text = $"{cfg.TaskbarBarIconSize} px", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 12, 0), MinWidth = 44 };
-        var showIconToggle = new ToggleSwitch { IsOn = cfg.ShowTaskbarBarIcon, OnContent = "显示", OffContent = "隐藏", MinWidth = 0 };
+        var iconSizeText = new TextBlock { Text = $"{cfg.TaskbarBarIconSize} px", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 12, 0), MinWidth = 44, Opacity = cfg.ShowTaskbarBarIcon ? 1.0 : 0.4 };
+        var showIconToggle = CreateCompactToggle(cfg.ShowTaskbarBarIcon);
         iconSizeSlider.ValueChanged += (_, e) =>
         {
             int val = (int)Math.Round(e.NewValue);
             iconSizeText.Text = $"{val} px";
             cfg.TaskbarBarIconSize = val;
         };
+
+        var iconOffsetSlider = new Slider { Minimum = -8, Maximum = 8, StepFrequency = 1, Value = cfg.TaskbarBarIconOffsetY, Width = 200, IsEnabled = cfg.ShowTaskbarBarIcon };
+        var iconOffsetText = new TextBlock { Text = $"{cfg.TaskbarBarIconOffsetY} px", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), MinWidth = 52, Opacity = cfg.ShowTaskbarBarIcon ? 1.0 : 0.4 };
+        iconOffsetSlider.ValueChanged += (_, e) =>
+        {
+            int val = (int)Math.Round(e.NewValue);
+            iconOffsetText.Text = $"{val} px";
+            cfg.TaskbarBarIconOffsetY = val;
+        };
+        var iconOffsetPanel = new StackPanel { Orientation = Orientation.Horizontal };
+        iconOffsetPanel.Children.Add(iconOffsetSlider);
+        iconOffsetPanel.Children.Add(iconOffsetText);
+
         showIconToggle.Toggled += (_, _) =>
         {
-            cfg.ShowTaskbarBarIcon = showIconToggle.IsOn;
-            iconSizeSlider.IsEnabled = showIconToggle.IsOn;
+            bool enabled = showIconToggle.IsOn;
+            cfg.ShowTaskbarBarIcon = enabled;
+            iconSizeSlider.IsEnabled = enabled;
+            iconSizeText.Opacity = enabled ? 1.0 : 0.4;
+            iconOffsetSlider.IsEnabled = enabled;
+            iconOffsetText.Opacity = enabled ? 1.0 : 0.4;
         };
+
         var iconSizePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        iconSizePanel.Children.Add(showIconToggle);
         iconSizePanel.Children.Add(iconSizeSlider);
         iconSizePanel.Children.Add(iconSizeText);
-        ContentArea.Children.Add(CreateSettingCard("图标显示与大小", "可开关任务栏指标图标的显示，并调整尺寸 (12 ~ 28 像素)", iconSizePanel));
+        iconSizePanel.Children.Add(showIconToggle);
+        ContentArea.Children.Add(CreateSettingCard("图标显示与大小", "可调整任务栏指标图标尺寸 (12 ~ 28 像素)，并在右侧开关显示或隐藏", iconSizePanel));
 
-        ContentArea.Children.Add(CreateSliderCard(
-            "图标上下偏移", "微调图标的垂直居中位置 (-8 ~ +8 像素)",
-            -8, 8, 1, cfg.TaskbarBarIconOffsetY, "px",
-            val => cfg.TaskbarBarIconOffsetY = val));
+        ContentArea.Children.Add(CreateSettingCard("图标上下偏移", "微调图标的垂直居中位置 (-8 ~ +8 像素)", iconOffsetPanel));
 
         ContentArea.Children.Add(CreateSliderCard(
             "字体文本大小", "调整数据条上方名称与数值文本的字号 (9 ~ 16 磅)",
@@ -160,7 +175,7 @@ public sealed partial class SettingsWindow : Window
             val => cfg.TaskbarBarFontSize = val));
 
         ContentArea.Children.Add(CreateSliderCard(
-            "折线图上下间距", "调整文字行与下方分时折线图之间的垂直间距 (0 ~ 8 像素)",
+            "折线图高度", "调整文字行与下方分时折线图的高度空间 (0 ~ 8 像素)",
             0, 8, 1, cfg.TaskbarBarSpacing, "px",
             val => cfg.TaskbarBarSpacing = val));
 
@@ -180,11 +195,12 @@ public sealed partial class SettingsWindow : Window
         barColorCombo.SelectionChanged += (_, _) => cfg.TaskbarBarColorMode = barColorCombo.SelectedIndex;
         ContentArea.Children.Add(CreateSettingCard("折线与强调色", "设置分时折线图及右侧指标的色彩模式", barColorCombo));
 
-        // 卡片排序方式：参数一（订单量 / ROI / 消耗），参数二（正序 / 倒序）
+        // 卡片排序方式：参数一（订单量 / ROI / 消耗 / CPO），参数二（正序 / 倒序）
         var sortFieldCombo = new ComboBox { Width = 120 };
         sortFieldCombo.Items.Add("订单量");
         sortFieldCombo.Items.Add("ROI");
         sortFieldCombo.Items.Add("消耗");
+        sortFieldCombo.Items.Add("CPO");
         sortFieldCombo.SelectedIndex = cfg.CampaignSortField;
         sortFieldCombo.SelectionChanged += (_, _) => cfg.CampaignSortField = sortFieldCombo.SelectedIndex;
 
@@ -251,14 +267,7 @@ public sealed partial class SettingsWindow : Window
         {
             Text = cfg.CustomDisplayName,
             Header = "自定义显示名称 (留空则显示店铺名)",
-            Width = 260,
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        var targetRoiBox = new TextBox
-        {
-            Text = cfg.TargetRoi.ToString("0.0", CultureInfo.InvariantCulture),
-            Header = "目标 ROI 基准",
-            Width = 148,
+            Width = 420,
             HorizontalAlignment = HorizontalAlignment.Left
         };
         var saveAcctBtn = new Button { Content = "保存设置", HorizontalAlignment = HorizontalAlignment.Left };
@@ -270,11 +279,7 @@ public sealed partial class SettingsWindow : Window
         acctStack.Children.Add(new TextBlock { Text = "绑定店铺 (TikTok Shop)", FontSize = 11, Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128)) });
         acctStack.Children.Add(storeCombo);
         acctStack.Children.Add(storeHint);
-
-        var rowInputs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 4, 0, 0) };
-        rowInputs.Children.Add(aliasBox);
-        rowInputs.Children.Add(targetRoiBox);
-        acctStack.Children.Add(rowInputs);
+        acctStack.Children.Add(aliasBox);
         acctStack.Children.Add(saveAcctBtn);
         ContentArea.Children.Add(CreateCardBorder(acctStack));
 
@@ -435,8 +440,6 @@ public sealed partial class SettingsWindow : Window
             if (storeCombo.SelectedIndex >= 0 && storeCombo.SelectedIndex < storeOptions.Count)
                 cfg.SelectedStoreId = storeOptions[storeCombo.SelectedIndex].Id;
             cfg.CustomDisplayName = aliasBox.Text;
-            if (double.TryParse(targetRoiBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var roi) && roi > 0)
-                cfg.TargetRoi = roi;
             App.RequestRefresh();
         };
 
@@ -450,7 +453,7 @@ public sealed partial class SettingsWindow : Window
 
         var cfg = AppSettings.Current;
 
-        var autoRefreshToggle = new ToggleSwitch { IsOn = cfg.AutoRefreshEnabled, OnContent = "开启", OffContent = "暂停" };
+        var autoRefreshToggle = CreateCompactToggle(cfg.AutoRefreshEnabled);
         autoRefreshToggle.Toggled += (_, _) =>
         {
             cfg.AutoRefreshEnabled = autoRefreshToggle.IsOn;
@@ -477,7 +480,7 @@ public sealed partial class SettingsWindow : Window
         };
         ContentArea.Children.Add(CreateSettingCard("数据刷新周期", "设置后台轮询 TikTok Business MCP 报表的频率", intervalCombo));
 
-        var autoStartToggle = new ToggleSwitch { IsOn = CheckAutoStart(), OnContent = "开启", OffContent = "关闭" };
+        var autoStartToggle = CreateCompactToggle(CheckAutoStart());
         autoStartToggle.Toggled += (_, _) => SetAutoStart(autoStartToggle.IsOn);
         ContentArea.Children.Add(CreateSettingCard("开机自动启动", "登录 Windows 时自动在后台启动 TikTok Monitor 任务栏监控", autoStartToggle));
 
@@ -531,6 +534,18 @@ public sealed partial class SettingsWindow : Window
         });
         ContentArea.Children.Add(stack);
     }
+
+    private static ToggleSwitch CreateCompactToggle(bool isOn) => new()
+    {
+        IsOn = isOn,
+        OnContent = "",
+        OffContent = "",
+        MinWidth = 0,
+        Width = 42,
+        Padding = new Thickness(0),
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center
+    };
 
     private Border CreateSliderCard(string title, string description, int min, int max, int step, int current, string unit, Action<int> onChanged)
     {
