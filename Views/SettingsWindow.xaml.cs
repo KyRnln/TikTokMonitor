@@ -503,7 +503,7 @@ public sealed partial class SettingsWindow : Window
         });
         stack.Children.Add(new TextBlock
         {
-            Text = "版本: 2.1.0 (内置 TikTok Business MCP + WinUI 3 Mica/Acrylic 版)\n开发架构: Windows App SDK (WinUI 3) + .NET 8 + GDI+ Layered Taskbar + 内置 OAuth 2.1/PKCE MCP 客户端",
+            Text = "版本: 2.2.0 (内置 TikTok Business MCP + WinUI 3 Mica/Acrylic 版)\n开发架构: Windows App SDK (WinUI 3) + .NET 8 + GDI+ Layered Taskbar + 内置 OAuth 2.1/PKCE MCP 客户端",
             Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128)),
             FontSize = 13,
             LineHeight = 20

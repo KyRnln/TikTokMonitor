@@ -460,7 +460,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
                 ["clientInfo"] = new JsonObject
                 {
                     ["name"] = "TikTokMonitor",
-                    ["version"] = "2.0.0"
+                    ["version"] = "2.2.0"
                 }
             };
 
