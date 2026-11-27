@@ -41,6 +41,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly SemaphoreSlim _authFlowLock = new(1, 1);
+    private readonly SemaphoreSlim _rpcGate = new(2, 2);
 
     private string? _clientId;
     private string? _registeredRedirectUri;
@@ -562,33 +563,44 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
         };
 
         JsonDocument doc;
+        await _rpcGate.WaitAsync(cancellationToken);
         try
         {
-            (doc, _) = await SendRpcRawAsync("tools/call", rpcParams, token, _sessionId, cancellationToken);
-        }
-        catch (McpUnauthorizedException)
-        {
-            // Try one refresh in case upstream revoked/rotated access token
-            await _tokenLock.WaitAsync(cancellationToken);
-            bool refreshed;
+            string? usedSessionId = _sessionId;
             try
             {
-                _accessToken = null;
-                refreshed = await RefreshTokensLockedAsync(cancellationToken);
-                token = _accessToken;
+                (doc, _) = await SendRpcRawAsync("tools/call", rpcParams, token, usedSessionId, cancellationToken);
             }
-            finally { _tokenLock.Release(); }
+            catch (McpUnauthorizedException)
+            {
+                // Try one refresh in case upstream revoked/rotated access token
+                await _tokenLock.WaitAsync(cancellationToken);
+                bool refreshed;
+                try
+                {
+                    _accessToken = null;
+                    refreshed = await RefreshTokensLockedAsync(cancellationToken);
+                    token = _accessToken;
+                }
+                finally { _tokenLock.Release(); }
 
-            if (!refreshed || string.IsNullOrEmpty(token)) throw;
-            _sessionId = null;
-            await EnsureInitializedAsync(token, cancellationToken);
-            (doc, _) = await SendRpcRawAsync("tools/call", rpcParams, token, _sessionId, cancellationToken);
+                if (!refreshed || string.IsNullOrEmpty(token)) throw;
+                _sessionId = null;
+                await EnsureInitializedAsync(token, cancellationToken);
+                (doc, _) = await SendRpcRawAsync("tools/call", rpcParams, token, _sessionId, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                await Task.Delay(300, cancellationToken);
+                if (string.Equals(_sessionId, usedSessionId, StringComparison.Ordinal))
+                    _sessionId = null;
+                await EnsureInitializedAsync(token, cancellationToken);
+                (doc, _) = await SendRpcRawAsync("tools/call", rpcParams, token, _sessionId, cancellationToken);
+            }
         }
-        catch (InvalidOperationException)
+        finally
         {
-            _sessionId = null;
-            await EnsureInitializedAsync(token, cancellationToken);
-            (doc, _) = await SendRpcRawAsync("tools/call", rpcParams, token, _sessionId, cancellationToken);
+            _rpcGate.Release();
         }
 
         using (doc)
@@ -788,28 +800,88 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
 
         if (targetStores.Count > 0)
         {
-            var storeTasks = targetStores.Select(s => FetchStoreMetricsAsync(adv.AdvertiserId, s, dateStr, currentHour, cancellationToken)).ToList();
-            var results = await Task.WhenAll(storeTasks);
+            var results = new List<(StoreSummary Store, (decimal Spend, decimal NetCost, decimal Revenue, int Orders, decimal? ReportedRoi, decimal? ReportedCpo, List<CampaignMetric> Campaigns, List<HourlyMetric> HourlySeries) Metrics)>();
+            Exception? lastStoreError = null;
 
-            foreach (var r in results)
+            // Request each store sequentially (one by one) and aggregate locally,
+            // avoiding concurrent MCP multi-store bursts and isolating per-store failures.
+            for (int i = 0; i < targetStores.Count; i++)
+            {
+                if (i > 0)
+                    await Task.Delay(100, cancellationToken);
+
+                try
+                {
+                    var storeResult = await FetchStoreMetricsAsync(adv.AdvertiserId, targetStores[i], dateStr, currentHour, cancellationToken);
+                    results.Add((targetStores[i], storeResult));
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (McpUnauthorizedException) { throw; }
+                catch (Exception ex) when (targetStores.Count > 1)
+                {
+                    lastStoreError = ex;
+                }
+            }
+
+            if (results.Count == 0 && lastStoreError != null)
+                throw lastStoreError;
+
+            foreach (var (_, r) in results)
             {
                 spend += r.Spend;
                 netCost += r.NetCost;
                 revenue += r.Revenue;
                 orders += r.Orders;
-                campaigns.AddRange(r.Campaigns);
             }
 
-            if (results.Length == 1)
+            if (targetStores.Count == 1 && results.Count == 1)
             {
-                reportedRoi = results[0].ReportedRoi;
-                reportedCpo = results[0].ReportedCpo;
-                hourlySeries = results[0].HourlySeries;
+                var r = results[0].Metrics;
+                reportedRoi = r.ReportedRoi;
+                reportedCpo = r.ReportedCpo;
+                hourlySeries = r.HourlySeries;
+                campaigns.AddRange(r.Campaigns);
             }
-            else
+            else if (results.Count > 0)
             {
-                campaigns = campaigns.OrderByDescending(c => c.Spend).Take(30).ToList();
-                hourlySeries = MergeHourlySeries(results.Select(r => r.HourlySeries));
+                if (aggregateAllStores)
+                {
+                    activeStoreName = results.Count < targetStores.Count
+                        ? $"全部店铺 ({results.Count}/{targetStores.Count}家)"
+                        : $"全部店铺 ({results.Count}家)";
+                }
+
+                // In all-stores mode, summarize cards by store instead of listing individual campaigns
+                foreach (var (store, r) in results)
+                {
+                    int activeCampCount = r.Campaigns.Count(c => c.OperationStatus == "ENABLE");
+                    decimal storeRoi = r.ReportedRoi is > 0m ? r.ReportedRoi.Value : (r.Spend > 0m ? r.Revenue / r.Spend : 0m);
+                    decimal storeCpo = r.ReportedCpo is > 0m ? r.ReportedCpo.Value : (r.Orders > 0 ? r.Spend / r.Orders : 0m);
+                    decimal totalDailyBudget = r.Campaigns
+                        .Where(c => c.OperationStatus == "ENABLE" && c.TargetRoiBudget > 0m)
+                        .Sum(c => c.TargetRoiBudget);
+
+                    campaigns.Add(new CampaignMetric(
+                        CampaignId: store.StoreId,
+                        CampaignName: store.StoreName,
+                        OperationStatus: activeCampCount > 0 || r.Spend > 0m ? "ENABLE" : "DISABLE",
+                        Spend: r.Spend,
+                        NetCost: r.NetCost,
+                        Revenue: r.Revenue,
+                        Roi: storeRoi,
+                        Orders: r.Orders,
+                        CostPerOrder: storeCpo,
+                        RoasBid: 0m,
+                        TargetRoiBudget: totalDailyBudget,
+                        MaxDeliveryBudget: 0m,
+                        StoreName: store.StoreName,
+                        HourlySeries: r.HourlySeries,
+                        CampaignCount: r.Campaigns.Count,
+                        ActiveCampaignCount: activeCampCount));
+                }
+
+                campaigns = campaigns.OrderByDescending(c => c.Spend).Take(50).ToList();
+                hourlySeries = MergeHourlySeries(results.Select(x => x.Metrics.HourlySeries));
             }
         }
 
@@ -894,10 +966,26 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
             HourlySeries: hourlySeries);
     }
 
+    private async Task<(bool Ok, JsonElement Data, Exception? Error)> TryCallToolAsync(
+        string toolName, JsonObject? args, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var data = await CallToolAsync(toolName, args, cancellationToken);
+            return (true, data, null);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (McpUnauthorizedException) { throw; }
+        catch (Exception ex)
+        {
+            return (false, default, ex);
+        }
+    }
+
     private async Task<(decimal Spend, decimal NetCost, decimal Revenue, int Orders, decimal? ReportedRoi, decimal? ReportedCpo, List<CampaignMetric> Campaigns, List<HourlyMetric> HourlySeries)>
         FetchStoreMetricsAsync(string advertiserId, StoreSummary store, string dateStr, int currentHour, CancellationToken cancellationToken)
     {
-        var totalTask = CallToolAsync("gmv_max_report_get", new JsonObject
+        var totalTask = TryCallToolAsync("gmv_max_report_get", new JsonObject
         {
             ["advertiser_id"] = advertiserId,
             ["store_ids"] = new JsonArray { store.StoreId },
@@ -908,7 +996,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
             ["enable_total_metrics"] = true
         }, cancellationToken);
 
-        var campTask = CallToolAsync("gmv_max_report_get", new JsonObject
+        var campTask = TryCallToolAsync("gmv_max_report_get", new JsonObject
         {
             ["advertiser_id"] = advertiserId,
             ["store_ids"] = new JsonArray { store.StoreId },
@@ -926,7 +1014,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
             ["page_size"] = 50
         }, cancellationToken);
 
-        var hourlyTask = CallToolAsync("gmv_max_report_get", new JsonObject
+        var hourlyTask = TryCallToolAsync("gmv_max_report_get", new JsonObject
         {
             ["advertiser_id"] = advertiserId,
             ["store_ids"] = new JsonArray { store.StoreId },
@@ -937,7 +1025,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
             ["page_size"] = 24
         }, cancellationToken);
 
-        var campHourlyTask = CallToolAsync("gmv_max_report_get", new JsonObject
+        var campHourlyTask = TryCallToolAsync("gmv_max_report_get", new JsonObject
         {
             ["advertiser_id"] = advertiserId,
             ["store_ids"] = new JsonArray { store.StoreId },
@@ -950,17 +1038,28 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
 
         await Task.WhenAll(totalTask, campTask, hourlyTask, campHourlyTask);
 
+        var totalRes = totalTask.Result;
+        var campRes = campTask.Result;
+        var hourlyRes = hourlyTask.Result;
+        var campHourlyRes = campHourlyTask.Result;
+
+        if (!totalRes.Ok && !campRes.Ok)
+            throw totalRes.Error ?? campRes.Error ?? new InvalidOperationException($"店铺 {store.StoreName} 数据请求失败");
+
         decimal spend = 0m, netCost = 0m, revenue = 0m;
         int orders = 0;
         decimal? reportedRoi = null, reportedCpo = null;
 
-        var totalData = totalTask.Result;
         JsonElement? totalMetricsEl = null;
-        if (totalData.TryGetProperty("total_metrics", out var tm) && tm.ValueKind == JsonValueKind.Object)
-            totalMetricsEl = tm;
-        else if (totalData.TryGetProperty("list", out var tl) && tl.ValueKind == JsonValueKind.Array && tl.GetArrayLength() > 0 &&
-                 tl[0].TryGetProperty("metrics", out var lm))
-            totalMetricsEl = lm;
+        if (totalRes.Ok)
+        {
+            var totalData = totalRes.Data;
+            if (totalData.TryGetProperty("total_metrics", out var tm) && tm.ValueKind == JsonValueKind.Object)
+                totalMetricsEl = tm;
+            else if (totalData.TryGetProperty("list", out var tl) && tl.ValueKind == JsonValueKind.Array && tl.GetArrayLength() > 0 &&
+                     tl[0].TryGetProperty("metrics", out var lm))
+                totalMetricsEl = lm;
+        }
 
         if (totalMetricsEl is JsonElement m)
         {
@@ -974,8 +1073,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
 
         // Parse per-campaign hourly breakdown
         var campHourlyMap = new Dictionary<string, List<HourlyMetric>>(StringComparer.Ordinal);
-        var campHourlyData = campHourlyTask.Result;
-        if (campHourlyData.TryGetProperty("list", out var chList) && chList.ValueKind == JsonValueKind.Array)
+        if (campHourlyRes.Ok && campHourlyRes.Data.TryGetProperty("list", out var chList) && chList.ValueKind == JsonValueKind.Array)
         {
             foreach (var row in chList.EnumerateArray())
             {
@@ -999,8 +1097,7 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
         }
 
         var campaigns = new List<CampaignMetric>();
-        var campData = campTask.Result;
-        if (campData.TryGetProperty("list", out var campList) && campList.ValueKind == JsonValueKind.Array)
+        if (campRes.Ok && campRes.Data.TryGetProperty("list", out var campList) && campList.ValueKind == JsonValueKind.Array)
         {
             foreach (var row in campList.EnumerateArray())
             {
@@ -1030,9 +1127,19 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
             }
         }
 
+        // Fallback: if total_metrics wasn't returned, aggregate from campaign rows
+        if (totalMetricsEl == null && campaigns.Count > 0)
+        {
+            spend = campaigns.Sum(c => c.Spend);
+            netCost = campaigns.Sum(c => c.NetCost);
+            revenue = campaigns.Sum(c => c.Revenue);
+            orders = campaigns.Sum(c => c.Orders);
+            reportedRoi = spend > 0m ? revenue / spend : 0m;
+            reportedCpo = orders > 0 ? spend / orders : 0m;
+        }
+
         var hourlyRaw = new List<HourlyMetric>();
-        var hourlyData = hourlyTask.Result;
-        if (hourlyData.TryGetProperty("list", out var hList) && hList.ValueKind == JsonValueKind.Array)
+        if (hourlyRes.Ok && hourlyRes.Data.TryGetProperty("list", out var hList) && hList.ValueKind == JsonValueKind.Array)
         {
             foreach (var row in hList.EnumerateArray())
             {
@@ -1050,6 +1157,10 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
                     GetInt(hm, "orders"),
                     GetDecimal(hm, "cost_per_order")));
             }
+        }
+        else if (campHourlyMap.Count > 0)
+        {
+            hourlyRaw = MergeHourlySeries(campHourlyMap.Values);
         }
 
         return (spend, netCost, revenue, orders, reportedRoi, reportedCpo, campaigns, TrimAndSortHourly(hourlyRaw, currentHour));
@@ -1162,5 +1273,6 @@ public sealed class McpTikTokDataService : ITikTokDataService, IDisposable
         _tokenLock.Dispose();
         _initLock.Dispose();
         _authFlowLock.Dispose();
+        _rpcGate.Dispose();
     }
 }

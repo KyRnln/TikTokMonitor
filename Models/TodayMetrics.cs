@@ -26,7 +26,9 @@ public sealed record CampaignMetric(
     decimal TargetRoiBudget,
     decimal MaxDeliveryBudget,
     string StoreName = "",
-    IReadOnlyList<HourlyMetric>? HourlySeries = null)
+    IReadOnlyList<HourlyMetric>? HourlySeries = null,
+    int CampaignCount = 0,
+    int ActiveCampaignCount = 0)
 {
     public IReadOnlyList<HourlyMetric> HourlyList => HourlySeries ?? Array.Empty<HourlyMetric>();
 }

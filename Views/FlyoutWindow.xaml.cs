@@ -79,7 +79,7 @@ public sealed partial class FlyoutWindow : Window
     private string? _latestError;
     private bool _authRequired;
     private bool _isAuthorizing;
-    private bool _suppressStoreChange;
+    private bool _isStorePickerOpen;
     private ChartMetric _selectedChartMetric = ChartMetric.Roi;
 
     private static readonly CubicEase s_enterEase = new() { EasingMode = EasingMode.EaseOut };
@@ -365,6 +365,7 @@ public sealed partial class FlyoutWindow : Window
 
         _isClosing = true;
         _isShowing = false;
+        _isStorePickerOpen = false;
         UninstallMouseHook();
 
         _hTaskbar = GetTaskbarWindow();
@@ -625,7 +626,9 @@ public sealed partial class FlyoutWindow : Window
 
             CardsPanel.Children.Add(new TextBlock
             {
-                Text = $"重点投放计划 ({m.CampaignList.Count} · 按{sortFieldLabel}{sortDirLabel})",
+                Text = isAllStores
+                    ? $"各店铺投放汇总 ({m.CampaignList.Count} 家 · 按{sortFieldLabel}{sortDirLabel})"
+                    : $"重点投放计划 ({m.CampaignList.Count} · 按{sortFieldLabel}{sortDirLabel})",
                 FontSize = 11,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 FontFamily = fontText,
@@ -645,7 +648,7 @@ public sealed partial class FlyoutWindow : Window
                 _ => m.CampaignList.OrderBy(c => c.Spend).ThenBy(c => c.Revenue)
             };
 
-            foreach (var c in sorted.Take(12))
+            foreach (var c in sorted.Take(isAllStores ? 50 : 12))
             {
                 CardsPanel.Children.Add(CreateCampaignCard(c, sortField, isAllStores, fontDisplay, fontText));
             }
@@ -659,23 +662,9 @@ public sealed partial class FlyoutWindow : Window
 
     private Border CreateStoreSelectorCard(TodayMetrics m, FontFamily fontText)
     {
+        bool isDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
         var card = CreateHoverCard();
         card.Padding = new Thickness(12, 8, 12, 8);
-
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var labelText = new TextBlock
-        {
-            Text = "当前店铺",
-            FontSize = 11,
-            FontFamily = fontText,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 0, 10, 0),
-            Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128))
-        };
-        grid.Children.Add(labelText);
 
         var options = new List<(string Id, string Display)>();
         var gmvMaxCount = m.StoreList.Count(s => s.IsGmvMaxAvailable);
@@ -690,36 +679,172 @@ public sealed partial class FlyoutWindow : Window
             options.Add((s.StoreId, $"{s.StoreName}{reg}{avail}"));
         }
 
-        var combo = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            FontSize = 12,
-            FontFamily = fontText
-        };
         int selectedIdx = 0;
         for (int i = 0; i < options.Count; i++)
         {
-            combo.Items.Add(options[i].Display);
             if (string.Equals(options[i].Id, m.StoreId, StringComparison.Ordinal))
-                selectedIdx = i;
-        }
-
-        _suppressStoreChange = true;
-        combo.SelectedIndex = selectedIdx;
-        _suppressStoreChange = false;
-
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (_suppressStoreChange) return;
-            if (combo.SelectedIndex >= 0 && combo.SelectedIndex < options.Count)
             {
-                AppSettings.Current.SelectedStoreId = options[combo.SelectedIndex].Id;
+                selectedIdx = i;
+                break;
             }
+        }
+        string selectedDisplay = options.Count > 0 ? options[selectedIdx].Display : "暂无店铺";
+
+        var rootStack = new StackPanel { Spacing = 0 };
+
+        var headerGrid = new Grid();
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var labelText = new TextBlock
+        {
+            Text = "当前店铺",
+            FontSize = 11,
+            FontFamily = fontText,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 10, 0),
+            Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128))
+        };
+        headerGrid.Children.Add(labelText);
+
+        var selectedText = new TextBlock
+        {
+            Text = selectedDisplay,
+            FontSize = 12,
+            FontFamily = fontText,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var chevronIcon = new FontIcon
+        {
+            Glyph = _isStorePickerOpen ? "\uE70E" : "\uE70D",
+            FontSize = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+            Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128))
         };
 
-        Grid.SetColumn(combo, 1);
-        grid.Children.Add(combo);
-        card.Child = grid;
+        var toggleContent = new Grid();
+        toggleContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toggleContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toggleContent.Children.Add(selectedText);
+        Grid.SetColumn(chevronIcon, 1);
+        toggleContent.Children.Add(chevronIcon);
+
+        var toggleBtn = new Button
+        {
+            Content = toggleContent,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(10, 6, 10, 6),
+            CornerRadius = new CornerRadius(5),
+            Background = GetBrush("ControlFillColorDefaultBrush",
+                isDark ? Windows.UI.Color.FromArgb(18, 255, 255, 255) : Windows.UI.Color.FromArgb(180, 255, 255, 255)),
+            BorderBrush = GetBrush("ControlStrokeColorDefaultBrush",
+                isDark ? Windows.UI.Color.FromArgb(24, 255, 255, 255) : Windows.UI.Color.FromArgb(24, 0, 0, 0)),
+            BorderThickness = new Thickness(1)
+        };
+        Grid.SetColumn(toggleBtn, 1);
+        headerGrid.Children.Add(toggleBtn);
+        rootStack.Children.Add(headerGrid);
+
+        // Keep store options strictly inside the flyout window (no external Popup HWND)
+        var listPanel = new StackPanel { Spacing = 2 };
+        var listScroll = new ScrollViewer
+        {
+            MaxHeight = 200,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = listPanel
+        };
+        var optionsContainer = new Border
+        {
+            Margin = new Thickness(0, 8, 0, 0),
+            Padding = new Thickness(4),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(110, 22, 22, 22) : Windows.UI.Color.FromArgb(170, 245, 245, 248)),
+            BorderBrush = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(24, 255, 255, 255) : Windows.UI.Color.FromArgb(20, 0, 0, 0)),
+            BorderThickness = new Thickness(1),
+            Visibility = _isStorePickerOpen ? Visibility.Visible : Visibility.Collapsed,
+            Child = listScroll
+        };
+
+        for (int i = 0; i < options.Count; i++)
+        {
+            var opt = options[i];
+            bool isSelected = i == selectedIdx;
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            rowGrid.Children.Add(new TextBlock
+            {
+                Text = opt.Display,
+                FontSize = 12,
+                FontFamily = fontText,
+                FontWeight = isSelected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            if (isSelected)
+            {
+                var checkIcon = new FontIcon
+                {
+                    Glyph = "\uE73E",
+                    FontSize = 11,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = GetBrush("AccentTextFillColorPrimaryBrush", Windows.UI.Color.FromArgb(255, 0, 120, 215))
+                };
+                Grid.SetColumn(checkIcon, 1);
+                rowGrid.Children.Add(checkIcon);
+            }
+
+            var itemBtn = new Button
+            {
+                Content = rowGrid,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(8, 6, 8, 6),
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(0),
+                Background = isSelected
+                    ? GetBrush("SubtleFillColorSecondaryBrush",
+                        isDark ? Windows.UI.Color.FromArgb(28, 255, 255, 255) : Windows.UI.Color.FromArgb(18, 0, 0, 0))
+                    : new SolidColorBrush(Colors.Transparent)
+            };
+
+            itemBtn.Click += (_, _) =>
+            {
+                _isStorePickerOpen = false;
+                optionsContainer.Visibility = Visibility.Collapsed;
+                chevronIcon.Glyph = "\uE70D";
+                selectedText.Text = opt.Display;
+
+                if (!string.Equals(AppSettings.Current.SelectedStoreId, opt.Id, StringComparison.Ordinal))
+                {
+                    AppSettings.Current.SelectedStoreId = opt.Id;
+                }
+                else
+                {
+                    UpdateCards();
+                }
+            };
+
+            listPanel.Children.Add(itemBtn);
+        }
+
+        toggleBtn.Click += (_, _) =>
+        {
+            _isStorePickerOpen = !_isStorePickerOpen;
+            optionsContainer.Visibility = _isStorePickerOpen ? Visibility.Visible : Visibility.Collapsed;
+            chevronIcon.Glyph = _isStorePickerOpen ? "\uE70E" : "\uE70D";
+        };
+
+        rootStack.Children.Add(optionsContainer);
+        card.Child = rootStack;
         return card;
     }
 
@@ -917,7 +1042,7 @@ public sealed partial class FlyoutWindow : Window
         grid.Children.Add(panel);
     }
 
-    private Border CreateCampaignCard(CampaignMetric c, int sortField, bool showStoreTag, FontFamily fontDisplay, FontFamily fontText)
+    private Border CreateCampaignCard(CampaignMetric c, int sortField, bool isStoreGroup, FontFamily fontDisplay, FontFamily fontText)
     {
         var card = CreateHoverCard();
         var root = new StackPanel { Spacing = 7 };
@@ -937,18 +1062,31 @@ public sealed partial class FlyoutWindow : Window
         });
 
         string statusLabel = c.OperationStatus == "ENABLE" ? "投放中" : "已暂停";
-        string bidInfo = c.RoasBid > 0 ? $" · 出价 ROI {c.RoasBid:0.##}" : "";
         string budgetInfo = c.TargetRoiBudget > 0 ? $" · 日限 ${c.TargetRoiBudget:0}" : "";
+        string subtitleText;
+        if (isStoreGroup)
+        {
+            string campSummary = c.CampaignCount > 0
+                ? $" · {c.CampaignCount} 个计划 ({c.ActiveCampaignCount} 投放中)"
+                : " · 今日暂无计划数据";
+            subtitleText = $"{statusLabel}{campSummary}{budgetInfo}";
+        }
+        else
+        {
+            string bidInfo = c.RoasBid > 0 ? $" · 出价 ROI {c.RoasBid:0.##}" : "";
+            subtitleText = $"{statusLabel}{bidInfo}{budgetInfo}";
+        }
+
         namePanel.Children.Add(new TextBlock
         {
-            Text = $"{statusLabel}{bidInfo}{budgetInfo}",
+            Text = subtitleText,
             FontSize = 10,
             FontFamily = fontText,
             Foreground = GetBrush("TextFillColorTertiaryBrush", Windows.UI.Color.FromArgb(140, 128, 128, 128))
         });
         headerGrid.Children.Add(namePanel);
 
-        // Display the currently selected sort metric next to campaign name
+        // Display the currently selected sort metric next to campaign/store name
         string primaryMetricText = sortField switch
         {
             0 => $"{c.Orders:N0} 单",
@@ -973,8 +1111,6 @@ public sealed partial class FlyoutWindow : Window
         root.Children.Add(BuildMiniTimeChart(c.HourlyList, sortField, fontText));
 
         var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (showStoreTag && !string.IsNullOrEmpty(c.StoreName))
-            badges.Children.Add(CreateBadge(c.StoreName));
         if (sortField != 2) badges.Children.Add(CreateBadge($"消耗 ${c.Spend:N2}"));
         badges.Children.Add(CreateBadge($"GMV ${c.Revenue:N2}"));
         if (sortField != 1) badges.Children.Add(CreateBadge($"ROI {c.Roi:0.00}"));
