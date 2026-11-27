@@ -92,11 +92,28 @@ public sealed class AppSettings
         set { SetInt("TaskbarBarColor", Math.Clamp(value, 0, 2)); AppearanceChanged?.Invoke(); }
     }
 
-    /// <summary>0 = Spend + ROI, 1 = GMV + ROI, 2 = Spend + Orders</summary>
-    public int TaskbarBarDisplayMode
+    /// <summary>0 = 消耗, 1 = GMV, 2 = ROI, 3 = 订单量, 4 = CPO</summary>
+    public int TaskbarBarPrimaryMetric
     {
-        get => Math.Clamp(GetInt("TaskbarBarDisplayMode", 0), 0, 2);
-        set { SetInt("TaskbarBarDisplayMode", Math.Clamp(value, 0, 2)); AppearanceChanged?.Invoke(); }
+        get
+        {
+            if (TryGetInt("TaskbarBarPrimaryMetric", out int v))
+                return Math.Clamp(v, 0, 4);
+            return GetInt("TaskbarBarDisplayMode", 0) == 1 ? 1 : 0;
+        }
+        set { SetInt("TaskbarBarPrimaryMetric", Math.Clamp(value, 0, 4)); AppearanceChanged?.Invoke(); }
+    }
+
+    /// <summary>0 = 消耗, 1 = GMV, 2 = ROI, 3 = 订单量, 4 = CPO</summary>
+    public int TaskbarBarSecondaryMetric
+    {
+        get
+        {
+            if (TryGetInt("TaskbarBarSecondaryMetric", out int v))
+                return Math.Clamp(v, 0, 4);
+            return GetInt("TaskbarBarDisplayMode", 0) == 2 ? 3 : 2;
+        }
+        set { SetInt("TaskbarBarSecondaryMetric", Math.Clamp(value, 0, 4)); AppearanceChanged?.Invoke(); }
     }
 
     /// <summary>0 = Orders, 1 = ROI, 2 = Spend, 3 = CPO</summary>
@@ -143,16 +160,24 @@ public sealed class AppSettings
         set { SetInt("AutoRefreshEnabled", value ? 1 : 0); DataSettingsChanged?.Invoke(); }
     }
 
-    private static int GetInt(string name, int fallback)
+    private static bool TryGetInt(string name, out int value)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RegSubKey, false);
-            if (key?.GetValue(name) is int v) return v;
+            if (key?.GetValue(name) is int v)
+            {
+                value = v;
+                return true;
+            }
         }
         catch { }
-        return fallback;
+        value = 0;
+        return false;
     }
+
+    private static int GetInt(string name, int fallback) =>
+        TryGetInt(name, out int v) ? v : fallback;
 
     private static void SetInt(string name, int value)
     {

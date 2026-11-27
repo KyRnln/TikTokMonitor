@@ -395,21 +395,8 @@ public sealed class TaskbarBarService : IDisposable
                     ? cfg.CustomDisplayName
                     : (!string.IsNullOrWhiteSpace(_metrics.StoreName) ? _metrics.StoreName : "TikTok");
 
-                switch (cfg.TaskbarBarDisplayMode)
-                {
-                    case 1: // GMV + ROI
-                        leftLabel = $"{prefix} ${FormatCompact(_metrics.Revenue)}";
-                        rightLabel = $"ROI {_metrics.Roi:0.00}";
-                        break;
-                    case 2: // Spend + Orders
-                        leftLabel = $"{prefix} ${FormatCompact(_metrics.Spend)}";
-                        rightLabel = $"{_metrics.Orders}单";
-                        break;
-                    default: // Spend + ROI
-                        leftLabel = $"{prefix} ${FormatCompact(_metrics.Spend)}";
-                        rightLabel = $"ROI {_metrics.Roi:0.00}";
-                        break;
-                }
+                leftLabel = $"{prefix} {FormatLeftMetric(_metrics, cfg.TaskbarBarPrimaryMetric)}";
+                rightLabel = FormatRightMetric(_metrics, cfg.TaskbarBarSecondaryMetric);
 
                 series = _metrics.HourlyList;
             }
@@ -419,7 +406,7 @@ public sealed class TaskbarBarService : IDisposable
 
             // 4. Bottom time-axis sparkline (00:00 -> current hour)
             int chartY = topY + topH + spacing;
-            DrawSparkline(g, contentX, chartY, contentW, chartH, dpi, isDark, barColor, series, cfg.TaskbarBarDisplayMode);
+            DrawSparkline(g, contentX, chartY, contentW, chartH, dpi, isDark, barColor, series, cfg.TaskbarBarSecondaryMetric);
         }
         finally
         {
@@ -430,9 +417,27 @@ public sealed class TaskbarBarService : IDisposable
     private static string FormatCompact(decimal val) =>
         val >= 10000m ? $"{val / 1000m:0.0}k" : $"{val:0.##}";
 
+    private static string FormatLeftMetric(TodayMetrics m, int metric) => metric switch
+    {
+        1 => $"${FormatCompact(m.Revenue)}",
+        2 => $"ROI {m.Roi:0.00}",
+        3 => $"{m.Orders}单",
+        4 => m.Orders > 0 ? $"CPO ${FormatCompact(m.CostPerOrder)}" : "CPO --",
+        _ => $"${FormatCompact(m.Spend)}"
+    };
+
+    private static string FormatRightMetric(TodayMetrics m, int metric) => metric switch
+    {
+        0 => $"消耗 ${FormatCompact(m.Spend)}",
+        1 => $"GMV ${FormatCompact(m.Revenue)}",
+        3 => $"{m.Orders}单",
+        4 => m.Orders > 0 ? $"CPO ${FormatCompact(m.CostPerOrder)}" : "CPO --",
+        _ => $"ROI {m.Roi:0.00}"
+    };
+
     private static void DrawSparkline(
         nint g, int x, int y, int w, int h, int dpi, bool isDark,
-        uint lineArgb, IReadOnlyList<HourlyMetric>? series, int displayMode)
+        uint lineArgb, IReadOnlyList<HourlyMetric>? series, int sparklineMetric)
     {
         if (w <= 4 || h <= 3) return;
 
@@ -451,10 +456,12 @@ public sealed class TaskbarBarService : IDisposable
         double min = double.MaxValue, max = double.MinValue;
         for (int i = 0; i < series.Count; i++)
         {
-            double v = displayMode switch
+            double v = sparklineMetric switch
             {
+                0 => (double)series[i].Spend,
                 1 => (double)series[i].Revenue,
-                2 => series[i].Orders,
+                3 => series[i].Orders,
+                4 => (double)series[i].CostPerOrder,
                 _ => (double)series[i].Roi
             };
             values[i] = v;

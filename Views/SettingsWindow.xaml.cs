@@ -90,13 +90,25 @@ public sealed partial class SettingsWindow : Window
         toggleBar.Toggled += (_, _) => cfg.ShowTaskbarBar = toggleBar.IsOn;
         ContentArea.Children.Add(CreateSettingCard("显示任务栏常驻数据条", "在 Windows 11 任务栏上常驻显示今日 TikTok 投放数据与分时折线图", toggleBar));
 
-        var modeCombo = new ComboBox { Width = 240 };
-        modeCombo.Items.Add("今日消耗 + ROI (推荐)");
-        modeCombo.Items.Add("今日 GMV + ROI");
-        modeCombo.Items.Add("今日消耗 + 订单量");
-        modeCombo.SelectedIndex = cfg.TaskbarBarDisplayMode;
-        modeCombo.SelectionChanged += (_, _) => cfg.TaskbarBarDisplayMode = modeCombo.SelectedIndex;
-        ContentArea.Children.Add(CreateSettingCard("任务栏展示指标", "选择任务栏常驻数据条主显示的关键指标组合", modeCombo));
+        // 任务栏展示指标：左侧主指标 + 右侧强调指标（折线图同步右侧指标）
+        string[] metricLabels = { "消耗", "GMV", "ROI", "订单量", "CPO" };
+        var primaryMetricCombo = new ComboBox { Width = 116 };
+        var secondaryMetricCombo = new ComboBox { Width = 116 };
+        foreach (var label in metricLabels)
+        {
+            primaryMetricCombo.Items.Add(label);
+            secondaryMetricCombo.Items.Add(label);
+        }
+        primaryMetricCombo.SelectedIndex = cfg.TaskbarBarPrimaryMetric;
+        primaryMetricCombo.SelectionChanged += (_, _) => cfg.TaskbarBarPrimaryMetric = primaryMetricCombo.SelectedIndex;
+
+        secondaryMetricCombo.SelectedIndex = cfg.TaskbarBarSecondaryMetric;
+        secondaryMetricCombo.SelectionChanged += (_, _) => cfg.TaskbarBarSecondaryMetric = secondaryMetricCombo.SelectedIndex;
+
+        var metricPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        metricPanel.Children.Add(primaryMetricCombo);
+        metricPanel.Children.Add(secondaryMetricCombo);
+        ContentArea.Children.Add(CreateSettingCard("任务栏展示指标", "分别选择任务栏常驻数据条左侧与右侧显示的指标（折线图同步右侧指标）", metricPanel));
 
         var posCombo = new ComboBox { Width = 240 };
         posCombo.Items.Add("靠左侧 (小组件)");
@@ -503,7 +515,7 @@ public sealed partial class SettingsWindow : Window
         });
         stack.Children.Add(new TextBlock
         {
-            Text = "版本: 2.2.0 (内置 TikTok Business MCP + WinUI 3 Mica/Acrylic 版)\n开发架构: Windows App SDK (WinUI 3) + .NET 8 + GDI+ Layered Taskbar + 内置 OAuth 2.1/PKCE MCP 客户端",
+            Text = "版本: 2.2.1 (内置 TikTok Business MCP + WinUI 3 Mica/Acrylic 版)\n开发架构: Windows App SDK (WinUI 3) + .NET 8 + GDI+ Layered Taskbar + 内置 OAuth 2.1/PKCE MCP 客户端",
             Foreground = GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128)),
             FontSize = 13,
             LineHeight = 20
