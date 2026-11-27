@@ -102,9 +102,3 @@ TikTokMonitor/
 - 所有用户设置均保存在当前用户注册表 `HKCU\Software\TikTokMonitor`。
 - OAuth `access_token` 与 PKCE 验证码仅保存在进程内存中，不落盘；`refresh_token` 使用当前 Windows 用户 DPAPI 加密后保存于 `%LOCALAPPDATA%\TikTokMonitor\oauth.dat`。
 - 仓库不包含任何硬编码密钥、API Token 或真实业务数据快照。
-
----
-
-## 参考致谢
-
-- UI 风格、Windows 11 云母/亚克力窗体动效与任务栏常驻条布局参考了 [rapoo-tray](https://github.com)（`rapoo-tray-main`）项目。
