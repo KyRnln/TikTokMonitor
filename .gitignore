@@ -1,0 +1,9 @@
+bin/
+obj/
+artifacts/
+.dotnet/
+.vs/
+*.user
+*.suo
+*.log
+*.dat
