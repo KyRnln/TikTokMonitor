@@ -80,7 +80,13 @@ public sealed partial class FlyoutWindow : Window
     private bool _authRequired;
     private bool _isAuthorizing;
     private bool _isStorePickerOpen;
-    private ChartMetric _selectedChartMetric = ChartMetric.Roi;
+    private readonly HashSet<ChartMetric> _visibleChartMetrics = new()
+    {
+        ChartMetric.Roi,
+        ChartMetric.Spend,
+        ChartMetric.Revenue,
+        ChartMetric.Orders
+    };
 
     private static readonly CubicEase s_enterEase = new() { EasingMode = EasingMode.EaseOut };
     private static readonly CubicEase s_exitEase = new() { EasingMode = EasingMode.EaseInOut };
@@ -311,7 +317,7 @@ public sealed partial class FlyoutWindow : Window
         int maxFlyoutDip = Math.Min(760, maxWorkDip);
         int logicalHeight = _latestMetrics == null
             ? 300
-            : Math.Clamp(350 + storeSelectorH + (campCount > 0 ? 28 + Math.Min(campCount, 4) * 124 : 0), 420, maxFlyoutDip);
+            : Math.Clamp(358 + storeSelectorH + (campCount > 0 ? 28 + Math.Min(campCount, 4) * 124 : 0), 420, maxFlyoutDip);
 
         int physicalWidth = (int)Math.Round(logicalWidth * scale);
         int physicalHeight = (int)Math.Round(logicalHeight * scale);
@@ -1122,90 +1128,136 @@ public sealed partial class FlyoutWindow : Window
         return card;
     }
 
+    private sealed record OverviewSeriesSpec(
+        ChartMetric Metric,
+        string Label,
+        Windows.UI.Color Color,
+        Func<HourlyMetric, double> Selector,
+        Func<double, string> Formatter);
+
     private UIElement BuildOverviewLineChart(
         IReadOnlyList<HourlyMetric> series, string currency, FontFamily fontText)
     {
         bool isDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
         var container = new StackPanel { Spacing = 6 };
 
-        // Metric switch pills + peak info
+        var specs = new OverviewSeriesSpec[]
+        {
+            new(ChartMetric.Roi, "ROI",
+                isDark ? Windows.UI.Color.FromArgb(255, 251, 191, 36) : Windows.UI.Color.FromArgb(255, 217, 119, 6),
+                h => (double)h.Roi, v => $"{v:0.00}"),
+            new(ChartMetric.Spend, "消耗",
+                isDark ? Windows.UI.Color.FromArgb(255, 251, 113, 133) : Windows.UI.Color.FromArgb(255, 225, 29, 72),
+                h => (double)h.Spend, v => $"${v:0.##}"),
+            new(ChartMetric.Revenue, "GMV",
+                isDark ? Windows.UI.Color.FromArgb(255, 96, 205, 255) : Windows.UI.Color.FromArgb(255, 0, 120, 212),
+                h => (double)h.Revenue, v => $"${v:0.##}"),
+            new(ChartMetric.Orders, "订单",
+                isDark ? Windows.UI.Color.FromArgb(255, 52, 211, 153) : Windows.UI.Color.FromArgb(255, 5, 150, 105),
+                h => h.Orders, v => $"{v:0}单")
+        };
+
+        // Legend pills (all metrics plotted together; click to toggle individual visibility) + scale/hover hint
         var topBar = new Grid();
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var pills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        foreach (var (metric, label) in new[]
+        var legendPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        foreach (var spec in specs)
         {
-            (ChartMetric.Roi, "ROI"),
-            (ChartMetric.Spend, "消耗"),
-            (ChartMetric.Revenue, "GMV"),
-            (ChartMetric.Orders, "订单")
-        })
-        {
-            bool selected = _selectedChartMetric == metric;
-            var pillBtn = new Button
+            bool visible = _visibleChartMetrics.Contains(spec.Metric);
+            double peak = series.Count > 0 ? series.Max(spec.Selector) : 0;
+
+            var swatch = new Border
             {
-                Content = label,
+                Width = 10,
+                Height = 2.5,
+                CornerRadius = new CornerRadius(1.25),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(visible
+                    ? spec.Color
+                    : Windows.UI.Color.FromArgb(90, spec.Color.R, spec.Color.G, spec.Color.B))
+            };
+            var textBlock = new TextBlock
+            {
+                Text = spec.Label,
                 FontSize = 10,
                 FontFamily = fontText,
-                Padding = new Thickness(8, 2, 8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = visible
+                    ? GetBrush("TextFillColorPrimaryBrush", isDark ? Colors.White : Colors.Black)
+                    : GetBrush("TextFillColorTertiaryBrush", Windows.UI.Color.FromArgb(120, 128, 128, 128))
+            };
+            var pillContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children = { swatch, textBlock }
+            };
+
+            var pillBtn = new Button
+            {
+                Content = pillContent,
+                Padding = new Thickness(6, 2, 6, 2),
                 MinWidth = 0,
                 MinHeight = 0,
                 CornerRadius = new CornerRadius(4),
-                BorderThickness = new Thickness(selected ? 1 : 0),
-                Background = selected
-                    ? GetBrush("AccentFillColorDefaultBrush", Windows.UI.Color.FromArgb(255, 0, 120, 215))
-                    : GetBrush("SubtleFillColorSecondaryBrush", Windows.UI.Color.FromArgb(20, 128, 128, 128)),
-                Foreground = selected
-                    ? new SolidColorBrush(Colors.White)
-                    : GetBrush("TextFillColorSecondaryBrush", Windows.UI.Color.FromArgb(180, 128, 128, 128))
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(visible
+                    ? Windows.UI.Color.FromArgb((byte)(isDark ? 72 : 64), spec.Color.R, spec.Color.G, spec.Color.B)
+                    : Colors.Transparent),
+                Background = visible
+                    ? new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(isDark ? 32 : 20), spec.Color.R, spec.Color.G, spec.Color.B))
+                    : GetBrush("SubtleFillColorSecondaryBrush", Windows.UI.Color.FromArgb(16, 128, 128, 128))
             };
+
+            string peakTip = series.Count > 0 ? $" · 今日峰值 {spec.Formatter(peak)}" : "";
+            ToolTipService.SetToolTip(pillBtn, $"点击显示/隐藏 {spec.Label} 曲线{peakTip}");
+
+            var capturedMetric = spec.Metric;
             pillBtn.Click += (_, _) =>
             {
-                _selectedChartMetric = metric;
+                if (_visibleChartMetrics.Contains(capturedMetric))
+                {
+                    if (_visibleChartMetrics.Count > 1)
+                        _visibleChartMetrics.Remove(capturedMetric);
+                }
+                else
+                {
+                    _visibleChartMetrics.Add(capturedMetric);
+                }
                 UpdateCards();
             };
-            pills.Children.Add(pillBtn);
+
+            legendPanel.Children.Add(pillBtn);
         }
-        topBar.Children.Add(pills);
+        topBar.Children.Add(legendPanel);
 
-        double GetVal(HourlyMetric h) => _selectedChartMetric switch
+        string defaultStatus = series.Count > 0 ? "各线独立刻度" : "暂无分时数据";
+        var statusText = new TextBlock
         {
-            ChartMetric.Spend => (double)h.Spend,
-            ChartMetric.Revenue => (double)h.Revenue,
-            ChartMetric.Orders => h.Orders,
-            _ => (double)h.Roi
-        };
-
-        string FormatVal(double v) => _selectedChartMetric switch
-        {
-            ChartMetric.Spend or ChartMetric.Revenue => $"${v:0.##}",
-            ChartMetric.Orders => $"{v:0}单",
-            _ => $"{v:0.00}"
-        };
-
-        double maxVal = series.Count > 0 ? series.Max(GetVal) : 0;
-        if (maxVal <= 0) maxVal = 1.0;
-
-        var peakText = new TextBlock
-        {
-            Text = series.Count > 0 ? $"峰值 {FormatVal(series.Max(GetVal))}" : "暂无分时数据",
+            Text = defaultStatus,
             FontSize = 10,
             FontFamily = fontText,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = GetBrush("TextFillColorTertiaryBrush", Windows.UI.Color.FromArgb(140, 128, 128, 128))
         };
-        Grid.SetColumn(peakText, 1);
-        topBar.Children.Add(peakText);
+        Grid.SetColumn(statusText, 1);
+        topBar.Children.Add(statusText);
         container.Children.Add(topBar);
 
         const double chartW = 324;
-        const double chartH = 74;
-        const double padTop = 6;
-        const double padBottom = 4;
+        const double chartH = 82;
+        const double padTop = 7;
+        const double padBottom = 5;
         double plotH = chartH - padTop - padBottom;
 
-        var canvas = new Canvas { Width = chartW, Height = chartH };
+        var canvas = new Canvas
+        {
+            Width = chartW,
+            Height = chartH,
+            Background = new SolidColorBrush(Colors.Transparent)
+        };
         var gridColor = isDark ? Windows.UI.Color.FromArgb(26, 255, 255, 255) : Windows.UI.Color.FromArgb(22, 0, 0, 0);
         var gridBrush = new SolidColorBrush(gridColor);
 
@@ -1220,84 +1272,95 @@ public sealed partial class FlyoutWindow : Window
             });
         }
 
-        var accentColor = isDark
-            ? Windows.UI.Color.FromArgb(255, 96, 205, 255)
-            : Windows.UI.Color.FromArgb(255, 0, 120, 215);
-
         if (series.Count > 0)
         {
-            var pts = new PointCollection();
-            var areaPts = new PointCollection();
             int n = series.Count;
-            double firstX = n == 1 ? chartW / 2.0 : 4.0;
-            double lastX = n == 1 ? chartW / 2.0 : chartW - 4.0;
-
+            var xs = new double[n];
             for (int i = 0; i < n; i++)
             {
-                double px = n == 1 ? chartW / 2.0 : 4.0 + (double)i / (n - 1) * (chartW - 8.0);
-                double norm = Math.Clamp(GetVal(series[i]) / maxVal, 0.0, 1.0);
-                double py = padTop + plotH * (1.0 - norm);
-                pts.Add(new Windows.Foundation.Point(px, py));
-                areaPts.Add(new Windows.Foundation.Point(px, py));
+                xs[i] = n == 1 ? chartW / 2.0 : 4.0 + (double)i / (n - 1) * (chartW - 8.0);
             }
 
-            if (n >= 2)
+            var guideLine = new Line
             {
-                areaPts.Add(new Windows.Foundation.Point(lastX, padTop + plotH));
-                areaPts.Add(new Windows.Foundation.Point(firstX, padTop + plotH));
+                X1 = 0,
+                X2 = 0,
+                Y1 = padTop - 2,
+                Y2 = padTop + plotH + 2,
+                Stroke = new SolidColorBrush(isDark ? Windows.UI.Color.FromArgb(75, 255, 255, 255) : Windows.UI.Color.FromArgb(65, 0, 0, 0)),
+                StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 2, 2 },
+                Visibility = Visibility.Collapsed
+            };
+            canvas.Children.Add(guideLine);
 
-                var areaGrad = new LinearGradientBrush
+            var activeSpecs = specs.Where(s => _visibleChartMetrics.Contains(s.Metric)).ToList();
+            var seriesYs = new List<(OverviewSeriesSpec Spec, double[] Ys, Ellipse HoverDot)>(activeSpecs.Count);
+            var dotStroke = new SolidColorBrush(isDark ? Colors.Black : Colors.White);
+
+            foreach (var spec in activeSpecs)
+            {
+                double maxVal = series.Max(spec.Selector);
+                if (maxVal <= 0) maxVal = 1.0;
+
+                var ys = new double[n];
+                var pts = new PointCollection();
+                for (int i = 0; i < n; i++)
                 {
-                    StartPoint = new Windows.Foundation.Point(0, 0),
-                    EndPoint = new Windows.Foundation.Point(0, 1)
+                    double norm = Math.Clamp(spec.Selector(series[i]) / maxVal, 0.0, 1.0);
+                    double py = padTop + plotH * (1.0 - norm);
+                    ys[i] = py;
+                    pts.Add(new Windows.Foundation.Point(xs[i], py));
+                }
+
+                var strokeBrush = new SolidColorBrush(spec.Color);
+                if (n >= 2)
+                {
+                    canvas.Children.Add(new Polyline
+                    {
+                        Points = pts,
+                        Stroke = strokeBrush,
+                        StrokeThickness = 1.8,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round
+                    });
+                }
+
+                // Latest data point marker
+                const double endDotSize = 5.0;
+                var endDot = new Ellipse
+                {
+                    Width = endDotSize,
+                    Height = endDotSize,
+                    Fill = strokeBrush,
+                    Stroke = dotStroke,
+                    StrokeThickness = 1.0
                 };
-                areaGrad.GradientStops.Add(new GradientStop
-                {
-                    Color = Windows.UI.Color.FromArgb(72, accentColor.R, accentColor.G, accentColor.B),
-                    Offset = 0
-                });
-                areaGrad.GradientStops.Add(new GradientStop
-                {
-                    Color = Windows.UI.Color.FromArgb(4, accentColor.R, accentColor.G, accentColor.B),
-                    Offset = 1
-                });
+                Canvas.SetLeft(endDot, xs[^1] - endDotSize / 2.0);
+                Canvas.SetTop(endDot, ys[^1] - endDotSize / 2.0);
+                canvas.Children.Add(endDot);
 
-                canvas.Children.Add(new Polygon
+                const double hoverDotSize = 6.5;
+                var hoverDot = new Ellipse
                 {
-                    Points = areaPts,
-                    Fill = areaGrad
-                });
+                    Width = hoverDotSize,
+                    Height = hoverDotSize,
+                    Fill = strokeBrush,
+                    Stroke = dotStroke,
+                    StrokeThickness = 1.2,
+                    Visibility = Visibility.Collapsed
+                };
+                canvas.Children.Add(hoverDot);
 
-                canvas.Children.Add(new Polyline
-                {
-                    Points = pts,
-                    Stroke = new SolidColorBrush(accentColor),
-                    StrokeThickness = 2,
-                    StrokeLineJoin = PenLineJoin.Round,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round
-                });
+                seriesYs.Add((spec, ys, hoverDot));
             }
 
             double colW = n > 1 ? chartW / n : chartW;
             for (int i = 0; i < n; i++)
             {
-                var p = pts[i];
-                bool isLast = i == n - 1;
-                double dotSize = isLast ? 6.0 : 3.5;
-                var dot = new Ellipse
-                {
-                    Width = dotSize,
-                    Height = dotSize,
-                    Fill = new SolidColorBrush(accentColor),
-                    Stroke = isLast ? new SolidColorBrush(isDark ? Colors.Black : Colors.White) : null,
-                    StrokeThickness = isLast ? 1.2 : 0
-                };
-                Canvas.SetLeft(dot, p.X - dotSize / 2.0);
-                Canvas.SetTop(dot, p.Y - dotSize / 2.0);
-                canvas.Children.Add(dot);
-
-                var h = series[i];
+                int idx = i;
+                var h = series[idx];
                 var hit = new Border
                 {
                     Width = Math.Max(8, colW),
@@ -1305,11 +1368,34 @@ public sealed partial class FlyoutWindow : Window
                     Background = new SolidColorBrush(Colors.Transparent)
                 };
                 ToolTipService.SetToolTip(hit,
-                    $"{h.HourLabel} ({currency})\n消耗 ${h.Spend:N2} · GMV ${h.Revenue:N2}\nROI {h.Roi:0.00} · {h.Orders} 单");
-                Canvas.SetLeft(hit, Math.Clamp(p.X - colW / 2.0, 0, chartW - colW));
+                    $"{h.HourLabel} ({currency})\nROI {h.Roi:0.00} · 消耗 ${h.Spend:N2}\nGMV ${h.Revenue:N2} · {h.Orders} 单");
+
+                hit.PointerEntered += (_, _) =>
+                {
+                    guideLine.X1 = xs[idx];
+                    guideLine.X2 = xs[idx];
+                    guideLine.Visibility = Visibility.Visible;
+                    foreach (var (_, ys, hoverDot) in seriesYs)
+                    {
+                        Canvas.SetLeft(hoverDot, xs[idx] - hoverDot.Width / 2.0);
+                        Canvas.SetTop(hoverDot, ys[idx] - hoverDot.Height / 2.0);
+                        hoverDot.Visibility = Visibility.Visible;
+                    }
+                    statusText.Text = $"{h.HourLabel} 详情";
+                };
+
+                Canvas.SetLeft(hit, Math.Clamp(xs[idx] - colW / 2.0, 0, chartW - colW));
                 Canvas.SetTop(hit, 0);
                 canvas.Children.Add(hit);
             }
+
+            canvas.PointerExited += (_, _) =>
+            {
+                guideLine.Visibility = Visibility.Collapsed;
+                foreach (var (_, _, hoverDot) in seriesYs)
+                    hoverDot.Visibility = Visibility.Collapsed;
+                statusText.Text = defaultStatus;
+            };
         }
 
         container.Children.Add(canvas);
